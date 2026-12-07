@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import cv2
 import numpy as np
 
 from auto_game_unified.core.runtime import ManualStop, Runtime
@@ -200,6 +201,33 @@ class RuntimeTests(unittest.TestCase):
             diagnostics = list(Path(directory).glob("*_*.png"))
             self.assertEqual(2, len(diagnostics))
             self.assertFalse(any("first" in path.name for path in diagnostics))
+
+    def test_save_diagnostic_writes_under_non_ascii_directory(self):
+        """中文绝对路径（本仓库即 F:\\Project\\亚卡助手）下存诊断图必须成功。
+
+        2026-12-02 00:21 事故：桌面端每日任务第一条路线当场报废 ——
+        ``cv2.imwrite`` 走 ANSI 路径，源码运行 ``data_root()`` 返回含中文
+        的绝对路径，``imwrite`` 静默返回 False ⇒ 每帧 ``current.png`` 都抛
+        「诊断截图保存失败」，后续路线全部未执行。OpenCV 官方 FAQ 的对策是
+        ``imencode`` + 自管文件 IO（见 ``core.image_io``）。
+        """
+        screen = np.zeros((20, 20, 3), dtype=np.uint8)
+        with TemporaryDirectory() as directory:
+            runtime = Runtime(
+                lambda: screen,
+                lambda _: None,
+                dry_run=True,
+                diagnostic_dir=Path(directory) / "中文目录" / "诊断",
+            )
+
+            path = runtime.save_diagnostic("nav_timeout", screen)
+            self.assertTrue(path.is_file())
+            saved = cv2.imdecode(
+                np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR
+            )
+            self.assertIsNotNone(saved)
+            self.assertEqual((20, 20), saved.shape[:2])
+            self.assertTrue(runtime.save_current_frame(screen).is_file())
 
     def test_current_frame_is_overwritten_instead_of_accumulated(self):
         frames = iter(

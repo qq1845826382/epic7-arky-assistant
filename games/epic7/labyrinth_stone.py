@@ -48,8 +48,7 @@
    房间与真战斗靠 ``morale_smiley`` / ``battle_turn_bar`` 分开。
 2. **迷宫详情页会来两次**（进场前 / 放弃后），画面上一模一样、下一步却完全不同
    ⇒ 用 ``entered`` 这个跨帧进度标记区分。它是唯一一个画面里看不出来的状态。
-3. **区域列表选中的是哪一区，只能靠「选中框和 1 区域标签的纵向落差」读**：
-   实测选中时落差 69，行高就有 141 ⇒ 容差 90 两边都留得下。
+3. **选区**先核对行首数字，再核对同一行的金框下角。准备页另看地图名「寂静回廊」。
 4. **地图没有夹紧**，开图时视野停在右下角 ⇒ 只能「搜 → 拖 → 再搜」，正确出口 pin
    靠**布局**认（目标 pin 的左下是蓝松鼠 pin、右下是宝箱 pin，偏移 (+171, −159)）。
 5. **商店买什么，要过两道锁**（2026-09-25 真机买错东西换来的，缺一不可）：
@@ -70,7 +69,7 @@
 | ``open-labyrinth-entry`` | 迷宫列表 | 迷宫详情页 |
 | ``select-region-1`` | 迷宫详情页（1 区域**还能选**） | 页内：1 区域那一行出现金色选中框 |
 | ``open-team`` | 迷宫详情页 | 准备战斗页 |
-| ``start-battle`` | 准备战斗页 | 迷宫房间 / 开场剧情 / 迷宫内战斗 |
+| ``start-battle`` | 准备战斗页显示「寂静回廊」 | 迷宫房间 / 开场剧情 / 迷宫内战斗 |
 | ``skip-story`` | 开场剧情 | 迷宫房间 |
 | ``open-map`` | 迷宫房间 | 地图页 |
 | ``pan-map`` | 地图页 | 页内：地图内容整体右下移（商人 pin 进入视口） |
@@ -100,6 +99,7 @@ from pathlib import Path
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
+import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import (
@@ -245,8 +245,7 @@ _AFTER_ENTRY_STATES = frozenset(
     }
 )
 
-# 区域 1 是否被选中：金色选中框中心 y 与「1 区域」标签中心 y 的落差上限。
-# 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
+# 金框模板取自左下角，同一行时其中心在名称下约 69 像素。
 REGION_ROW_TOLERANCE = 90
 
 # ---- 有界重试的上限 -----------------------------------------------------------
@@ -279,6 +278,10 @@ SHOP_SCROLL_START = (1400, 880)
 SHOP_SCROLL_END = (1400, 580)
 SHOP_SCROLL_DURATION_MS = 500
 
+# 右栏卡片内部，手指向上拖动以查看后续条目。端点来自 12-07 PC 实机。
+LIST_SCROLL_START = (1712, 1010)
+LIST_SCROLL_END = (1712, 352)
+
 
 def state_label(state: LabyrinthStoneState) -> str:
     return STATE_LABELS.get(state, state.value)
@@ -294,20 +297,25 @@ def _inside_map_canvas(point: tuple[int, int]) -> bool:
 class LabyrinthStoneAction(RouteAction):
     """一个动作，**必须声明出处与出口验收**（新路线准入，见模块 docstring 对账表）。"""
     reason: str = ""
+    list_view: bytes = b""
 
 
 @dataclass(frozen=True)
 class LabyrinthStoneTemplates:
     labyrinth_card: np.ndarray
     labyrinth_entry: np.ndarray
+    list_title: np.ndarray
+    list_column_label: np.ndarray
     # 2026-11-06：迷宫列表卡片「混乱的提雷尔城」的**第二种画法**。
     # PC 专属（图只在 `pc/`），模拟器载入为 None。
     labyrinth_entry_alt: np.ndarray | None
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
+    region_row1_lower_text: np.ndarray
     region_selected_box: np.ndarray
     # PC 专属：图只放在 ``labyrinth_stone/pc/``，模拟器载入为 None。
     battle_start_button: np.ndarray
+    team_region1_name: np.ndarray
     skip_button: np.ndarray
     morale_smiley: np.ndarray
     map_button: np.ndarray
@@ -363,15 +371,24 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         """秘密商店里同款商品的图标，跨目录借用（同 tower.py 借 story/auto_off.png）。"""
         return load_template(str(template_dir.parent / "shop_refresh" / f"{name}.png"))
 
+    pc = is_pc(template_dir)
+    list_anchors = (
+        (("labyrinth_entry", "list_title"), ("labyrinth_entry", "list_column_label"))
+        if pc else (("labyrinth_entry",),)
+    )
     return LabyrinthStoneTemplates(
         labyrinth_card=load("labyrinth_card"),
         labyrinth_entry=load("labyrinth_entry"),
+        list_title=load("list_title"),
+        list_column_label=load("list_column_label"),
         # 备选画法：用 `load_optional` —— 模拟器没有这张图，必须拿到 None 而不是抛错。
         labyrinth_entry_alt=load_optional("labyrinth_entry_alt"),
         select_team_button=load("select_team_button"),
         region_row1_label=load("region_row1_label"),
+        region_row1_lower_text=load("region_row1_lower_text"),
         region_selected_box=load("region_selected_box"),
         battle_start_button=load("battle_start_button"),
+        team_region1_name=load("team_region1_name"),
         skip_button=load("skip_button"),
         morale_smiley=load("morale_smiley"),
         map_button=load("map_button"),
@@ -405,8 +422,8 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         back_arrow=load("back_arrow"),
         pause_icon=load("pause_icon"),
         quick_menu_button=load("quick_menu_button"),
-        evidence=build_labyrinth_stone_evidence(template_dir),
-        pc=is_pc(template_dir),
+        evidence=build_labyrinth_stone_evidence(template_dir, list_anchors=list_anchors),
+        pc=pc,
         shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
@@ -489,6 +506,21 @@ class LabyrinthStoneStateMachine:
             mode=atom.match_mode,
             text=atom.visual_kind is VisualKind.TEXT,
         )
+        if name == "region_row1_label":
+            if match and self._matches_first_digit(screen, match, template, 14):
+                return match
+            # 四区居中时，一区文字的上半截滚出了列表。
+            return self._locate(screen, "region_row1_lower_text")
+        if name == "region_row1_lower_text" and match:
+            return match if self._matches_first_digit(screen, match, template, 25) else None
+        if match is not None and name in ("list_title", "list_column_label"):
+            # 被弹窗压暗的底页也可能有很高的归一化模板分；要求标题白字仍亮。
+            x, y = match.center
+            dx = round(40 * screen.shape[1] / REFERENCE_SIZE[0])
+            dy = round(12 * screen.shape[0] / REFERENCE_SIZE[1])
+            title = screen[y - dy:y + dy, x - dx:x + dx]
+            if np.percentile(title.min(axis=2), 95) < 160:
+                return None
         # ⚠️ 2026-12-02 试过推广到两端：`test_the_list_page_fix_is_pc_only` 立刻红 ——
         # 这张 PC 列表图在模拟器装配下**必须认不出来**，所以补救只能留在 PC。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
@@ -532,7 +564,7 @@ class LabyrinthStoneStateMachine:
             )
         return match
 
-    def _required_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Match:
+    def _find_list_entry(self, screen: np.ndarray) -> Optional[Match]:
         """页面判据走 ``any_of`` 认出来了，点击点就必须走**同一组候选**。
 
         2026-11-06 17:28 实跑：``observe_page`` 已判成「迷宫列表」
@@ -545,17 +577,12 @@ class LabyrinthStoneStateMachine:
         """
         best: Optional[Match] = None
         best_name = ""
-        for name in names:
+        for name in ("labyrinth_entry", "labyrinth_entry_alt"):
             if getattr(self.templates, name, None) is None:
                 continue
             match = self._locate(screen, name)
             if match is not None and (best is None or match.score > best.score):
                 best, best_name = match, name
-        if best is None:
-            raise UnrecognizedScreen(
-                f"迷宫强化石画面[{state_label(self.state)}]里找不到锚点 "
-                f"{'/'.join(names)}；为避免点到不知名的位置，已安全停止"
-            )
         self._last_entry_candidate = best_name
         return best
 
@@ -567,19 +594,21 @@ class LabyrinthStoneStateMachine:
                 return state
         return None
 
-    def _region1_selected(self, screen: np.ndarray) -> bool:
-        """区域列表现在选中的是 1 区域吗？
-
-        ⚠️ **量不出来就当「没选中」**，去点一下「1 区域」。点已经选中的那一行
-        没有任何副作用，而反过来（量不出来就当选中）会默默进错区域 ——
-        那是本项目最不能接受的一类错（静默做错事）。真的一直量不出来，
-        主循环四次之后会停下并留诊断，不会无限点。
-        """
-        box = self._locate(screen, "region_selected_box")
-        label = self._locate(screen, "region_row1_label")
-        if box is None or label is None:
-            return False
-        return abs(box.center[1] - label.center[1]) <= REGION_ROW_TOLERANCE
+    @staticmethod
+    def _matches_first_digit(
+        screen: np.ndarray, label: Match, template: np.ndarray, digit_width: int,
+    ) -> bool:
+        """在同一命中位置单独核对数字，避免公共后缀「区域」替其他行拿高分。"""
+        sx, sy = screen.shape[1] / REFERENCE_SIZE[0], screen.shape[0] / REFERENCE_SIZE[1]
+        h, w = template.shape[:2]
+        left = round(label.center[0] / sx - w * label.scale / 2)
+        top = round(label.center[1] / sy - h * label.scale / 2)
+        digit = find_best_template(
+            screen, template[:, :digit_width],
+            region=(left - 2, top - 2, round(digit_width * label.scale) + 4, round(h * label.scale) + 4),
+            reference_size=REFERENCE_SIZE, template_scale=label.scale,
+        )
+        return digit is not None and digit.score >= 0.85
 
     # ---- 商店：哪一行还能买 -----------------------------------------------------
 
@@ -741,11 +770,23 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_labyrinth_list(self, screen: np.ndarray):
-        # 页面判据是 any_of(labyrinth_entry, labyrinth_entry_alt)，点击点必须同组：
-        # 只认主图时，PC 那一帧「页面认得出、入口找不到」，白等 60 秒后报故障。
-        entry = self._required_any(
-            screen, ("labyrinth_entry", "labyrinth_entry_alt")
-        )
+        # 点条目必须以名称定位。只有两处列表标题匹配时才能进入缺条目的扫描分支。
+        entry = self._find_list_entry(screen)
+        if entry is None:
+            # 只对照右栏内容，避开左侧动画、数量和鼠标所在的边缘。
+            sx, sy = screen.shape[1] / REFERENCE_SIZE[0], screen.shape[0] / REFERENCE_SIZE[1]
+            cards = cv2.cvtColor(
+                screen[round(280 * sy):round(1110 * sy), round(1560 * sx):round(1860 * sx)],
+                cv2.COLOR_RGB2GRAY,
+            )
+            view = cv2.resize(cards, (16, 48), interpolation=cv2.INTER_AREA)
+            return LabyrinthStoneAction(
+                name="scroll-labyrinth-list", point=LIST_SCROLL_START,
+                source_page=state_label(LabyrinthStoneState.LABYRINTH_LIST),
+                reason="迷宫列表已确认，当前可见卡片里没有混乱的提雷尔城",
+                in_page_evidence="右侧卡片内容移动，或目标名称进入可见区域",
+                list_view=view.tobytes(),
+            )
         return self._action(
             "open-labyrinth-entry",
             point=entry.center,
@@ -758,17 +799,22 @@ class LabyrinthStoneStateMachine:
     def _at_labyrinth_detail(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.LABYRINTH_DETAIL)
         if not self.entered:
-            if not self._region1_selected(screen):
-                label = self._required(screen, "region_row1_label")
+            label = self._required(screen, "region_row1_label")
+            box = self._locate(screen, "region_selected_box")
+            down = (
+                (box.center[1] - label.center[1]) * REFERENCE_SIZE[1] / screen.shape[0]
+                if box else None
+            )
+            evidence = f"一区文字={label.center}，金框左下角={box.center if box else '未识别'}"
+            if down is None or not 50 <= down <= REGION_ROW_TOLERANCE:
                 return self._action(
                     "select-region-1",
                     point=label.center,
                     source_page=page,
                     in_page_evidence=(
-                        "「1 区域」那一行出现金色选中框（region_selected_box 与 "
-                        "region_row1_label 的纵向落差 ≤90 像素；实测选中时落差 69）"
+                        "行首数字确认为 1，金框左下角在同一行名称下方 50 至 90 像素"
                     ),
-                    reason=f"区域列表当前选中的不是 1 区域，先切过去（点「1 区域」@{label.center}）",
+                    reason=f"尚未确认选中一区，点「1 区域」；{evidence}",
                 )
             button = self._required(screen, "select_team_button")
             return self._action(
@@ -776,7 +822,7 @@ class LabyrinthStoneStateMachine:
                 point=button.center,
                 source_page=page,
                 target_pages=(state_label(LabyrinthStoneState.TEAM),),
-                reason=f"区域 1 已选中，点右下绿色「选择队伍」（中心={button.center}）",
+                reason=f"区域 1 已选中（{evidence}），点「选择队伍」（中心={button.center}）",
             )
         # 已经进过迷宫 ⇒ 是放弃战斗后落回这一页，下一步是从快捷菜单回大厅。
         menu = self._required(screen, "quick_menu_button")
@@ -789,6 +835,12 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_team(self, screen: np.ndarray):
+        area = self.templates.evidence.atom("team_region1_name")
+        if self._locate(screen, "team_region1_name") is None and find_exact_text(
+            screen, area.region, "寂静回廊", area.reference_size,
+        ) is None:
+            # 已认出准备页；等待地图名时不应进入未知画面的点击唤醒分支。
+            raise RuntimeError("准备战斗页未确认一区地图「寂静回廊」，停止入场")
         button = self._required(screen, "battle_start_button")
         # ⚠️ 进迷宫是一次性的：**点下去的这一帧就把 entered 记上**。
         # 放在这里而不是等看到房间，是因为详情页会来两次 —— 等看到房间再记，
@@ -803,7 +855,7 @@ class LabyrinthStoneStateMachine:
                 state_label(LabyrinthStoneState.STORY),
                 state_label(LabyrinthStoneState.BATTLE),
             ),
-            reason=f"准备战斗页右下绿色「战斗开始」（中心={button.center}）",
+            reason=f"准备战斗页已确认一区「寂静回廊」，点「战斗开始」（中心={button.center}）",
         )
 
     def _at_story(self, screen: np.ndarray):
@@ -1307,7 +1359,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     # 应当 8 秒就重点，而不是干等 45 秒（遮罩一两秒就散，散了再点必中）。
     # 8 秒也远小于商人房 60 秒状态超时，不会误触发超时失败。
     _SHORT_RETRY_ACTIONS = frozenset(
-        {"select-region-1", "pan-map", "scroll-shop", "walk-west", "open-shop"}
+        {"select-region-1", "pan-map", "scroll-shop", "scroll-labyrinth-list", "walk-west", "open-shop"}
     )
     _SHORT_RETRY_SECONDS = 8.0
 
@@ -1329,9 +1381,34 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             recovery_gate=recovery_gate,
         )
         machine.buy_friendship = buy_friendship
+        self._list_before_swipe: bytes = b""
 
     def _state_label(self, state: LabyrinthStoneState) -> str:
         return state_label(state)
+
+    def _stable_action_signature(self, preview_action, outcome) -> str:
+        if preview_action is not None and preview_action.name in {"open-labyrinth-entry", "select-region-1"}:
+            return f"{preview_action.name}:{preview_action.point}"
+        return super()._stable_action_signature(preview_action, outcome)
+
+    def _perform_action(self, action: LabyrinthStoneAction) -> None:
+        if action.name != "scroll-labyrinth-list":
+            self._list_before_swipe = b""
+            return super()._perform_action(action)
+        if self._list_before_swipe:
+            previous = np.frombuffer(self._list_before_swipe, dtype=np.uint8)
+            current = np.frombuffer(action.list_view, dtype=np.uint8)
+            if np.abs(current.astype(np.int16) - previous).mean() < 2.0:
+                path = self.runtime.save_diagnostic("labyrinth_list_not_moving", self.runtime.capture())
+                raise RuntimeError(f"迷宫列表未移动，仍未找到混乱的提雷尔城。诊断图：{path}")
+        self.runtime.swipe(LIST_SCROLL_START, LIST_SCROLL_END, 500, action.name)
+        self._list_before_swipe = action.list_view
+
+    def _on_action_exhausted(self, action, screen) -> bool:
+        if action.name == "scroll-labyrinth-list":
+            path = self.runtime.save_diagnostic("labyrinth_list_scroll_exhausted", screen)
+            raise RuntimeError(f"迷宫列表已滑动四次，仍未找到混乱的提雷尔城。诊断图：{path}")
+        return super()._on_action_exhausted(action, screen)
 
     def _action_retry_seconds(self, action_name: str) -> float:
         if action_name in self._SHORT_RETRY_ACTIONS:

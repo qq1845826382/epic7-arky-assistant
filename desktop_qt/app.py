@@ -85,6 +85,7 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
+from auto_game_unified.core.pc_window import PC_INPUT_BACKGROUND, PC_INPUT_FOREGROUND
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -587,6 +588,10 @@ class QtDesktopWindow(FluentWindow):
             self.backend_combo.addItem(BACKEND_LABELS[backend], userData=backend)
         self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
         title_row.addWidget(self.backend_combo)
+        self.foreground_check = CheckBox("前台模式", card)
+        self.foreground_check.setToolTip("让游戏保持在前台，实时截取可见画面并点击。")
+        self.foreground_check.toggled.connect(self._on_foreground_changed)
+        title_row.addWidget(self.foreground_check)
 
         title_row.addStretch(1)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
@@ -1458,6 +1463,8 @@ class QtDesktopWindow(FluentWindow):
             target = self.backend_combo.findData(backend)
             if target >= 0:
                 self.backend_combo.setCurrentIndex(target)
+            self.foreground_check.setVisible(backend == "pc")
+            self.foreground_check.setChecked(self.controller.pc_input_mode == PC_INPUT_FOREGROUND)
             self.hint_label.setText(STARTUP_HINTS.get(backend, ""))
             if self._detail_usage:
                 self._show_usage_detail()
@@ -1494,6 +1501,7 @@ class QtDesktopWindow(FluentWindow):
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
+        self.foreground_check.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1812,6 +1820,15 @@ class QtDesktopWindow(FluentWindow):
         self._sync_from_controller()
         self._save_session()
 
+    def _on_foreground_changed(self, enabled: bool) -> None:
+        if self._suspend_events:
+            return
+        self.controller.pc_input_mode = PC_INPUT_FOREGROUND if enabled else PC_INPUT_BACKGROUND
+        self.controller.preflight_report = None
+        self._set_environment_status("pending", "等待环境检测")
+        self._refresh_actions()
+        self._save_session()
+
     def _on_check_clicked(self) -> None:
         if self._checking or self.worker.running:
             return
@@ -1823,7 +1840,9 @@ class QtDesktopWindow(FluentWindow):
 
         def job() -> None:
             try:
-                result: object = run_preflight(window_backend=backend)
+                result: object = run_preflight(
+                    window_backend=backend, pc_input_mode=self.controller.pc_input_mode
+                )
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
             self._bridge.check_done.emit(result)
@@ -1918,7 +1937,9 @@ class QtDesktopWindow(FluentWindow):
             report = None
             error = None
             try:
-                report = run_preflight(window_backend=backend)
+                report = run_preflight(
+                    window_backend=backend, pc_input_mode=self.controller.pc_input_mode
+                )
                 if report.can_start:
                     # 只验真正要跑的路线；被后端筛掉的不许挡住其余勾选。
                     validate_start_plan(self.controller, template_root)

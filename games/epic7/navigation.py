@@ -838,11 +838,12 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         exit_cancel_updated=load_template(str(navigation / "exit_cancel_updated.png")),
         arena_mode_title=load_template(str(navigation / "arena_mode_title.png")),
         arena_hub_title=load_template(str(template_root / "arena_weekly_reward_title.png")),
-        # 两张候选：`novice_arena` = 新手期长相，`arena_entry` = 脱离新手期后的长相。
+        # 新手入口，以及普通入口的旧字形和红色段位卡字形。
         # 顺序不影响结果（`_locate` 取过阈候选里的最高分，不看先后）。
         novice_arena=(
             load_template(str(navigation / "novice_arena.png")),
             load_template(str(navigation / "arena_entry.png")),
+            load_template(str(navigation / "arena_entry_red_rank.png")),
         ),
         story_back=load_template(str(navigation / "story_back.png")),
         story_watch=load_template(str(template_root / "story" / "watch_story.png")),

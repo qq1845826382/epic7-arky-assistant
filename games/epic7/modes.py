@@ -564,6 +564,7 @@ def _arena_runner_options(
         "ticket_mode": values["ticket_mode"],
         "max_skystone_purchases": values["max_skystone_purchases"],
         "opponent_source": values["opponent_source"],
+        "battle_mode": values["battle_mode"],
         "opponent_preference": values["opponent_preference"],
         "hero_blacklist": values["hero_blacklist"],
         "hero_whitelist": values["hero_whitelist"],

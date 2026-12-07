@@ -969,6 +969,69 @@ def shared_lab_machine(monkeypatch):
     return labyrinth_stone.LabyrinthStoneStateMachine(root / "labyrinth_stone")
 
 
+@pytest.mark.parametrize("moves", [True, False])
+def test_pc_runner_scrolls_the_labyrinth_list_until_target_or_no_motion(monkeypatch, moves):
+    first = pc_lab_frame("list_before_scroll_20261207")
+    after = pc_lab_frame("list_after_scroll_20261207")
+    machine = shared_lab_machine(monkeypatch)
+    runtime = FakeRuntime([], step=1)
+
+    class EntryClicked(Exception):
+        pass
+
+    def capture():
+        runtime.now_value += 1
+        if runtime.clicks:
+            raise EntryClicked
+        return after if moves and runtime.swipes else first
+
+    runtime.capture = capture
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
+    if moves:
+        with pytest.raises(EntryClicked):
+            runner.run(max_cycles=1)
+        (point, name), = runtime.clicks
+        assert name == "open-labyrinth-entry"
+        assert 1550 < point[0] < 1880 and 725 < point[1] < 770
+    else:
+        with pytest.raises(RuntimeError, match="列表未移动"):
+            runner.run(max_cycles=1)
+        assert not runtime.clicks
+    assert len(runtime.swipes) == 1
+    start, end, _, _ = runtime.swipes[0]
+    assert 1550 < start[0] == end[0] < 1880 and start[1] > end[1]
+
+
+def test_pc_list_search_needs_both_list_labels(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    for box in ((0, 260, 200, 340), (1550, 170, 1880, 242)):
+        screen = pc_lab_frame("list_before_scroll_20261207")
+        left, top, right, bottom = box
+        screen[top:bottom, left:right] = 0
+        assert machine.observe_page(screen) is not LabyrinthStoneState.LABYRINTH_LIST
+    dimmed = pc_lab_frame("list_before_scroll_20261207") // 3
+    assert machine.observe_page(dimmed) is not LabyrinthStoneState.LABYRINTH_LIST
+
+
+def test_pc_list_search_stops_after_four_moving_views_without_target(monkeypatch):
+    first = pc_lab_frame("list_before_scroll_20261207")
+    runtime = FakeRuntime([], step=1)
+
+    def capture():
+        runtime.now_value += 1
+        screen = first.copy()
+        cards = screen[280:1110, 1560:1860]
+        cards[:] = np.roll(cards, len(runtime.swipes) * 95, axis=0)
+        return screen
+
+    runtime.capture = capture
+    runner = LabyrinthStoneRunner(shared_lab_machine(monkeypatch), runtime, sleep=lambda _: None)
+    with pytest.raises(RuntimeError, match="已滑动四次"):
+        runner.run(max_cycles=1)
+    assert len(runtime.swipes) == 4
+    assert not runtime.clicks
+
+
 @pytest.mark.parametrize(
     "name",
     (
@@ -999,6 +1062,35 @@ def test_shared_pc_completed_first_region_still_selects_it(monkeypatch):
     assert not machine.entered
 
     assert machine.next_action(frame("labyrinth_detail")).name == "open-team"
+
+
+def test_pc_selects_top_clipped_first_region_with_fourth_selected(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    # 19:04:19 现场保留着四区金框和列表顶部半行一区；菜单覆盖了详情页按钮。
+    recorded = pc_lab_frame("fourth_selected_menu_20261207")
+    assert machine.observe_page(recorded) is LabyrinthStoneState.QUICK_MENU
+    detail = frame("labyrinth_detail")
+    detail[150:748, 995:1130] = recorded[150:748, 995:1130]
+    action = machine.next_action(detail)
+    assert action.name == "select-region-1"
+    assert 150 <= action.point[1] <= 175
+    # 首行数字被遮住时，下面几行相同的「区域」二字不能冒充一区。
+    detail[150:190, 1018:1050] = 0
+    assert machine._locate(detail, "region_row1_label") is None
+
+
+def test_team_requires_first_region_map_name_before_entry(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    team = frame("team_ready")
+    team[222:279, 1380:1590] = 0
+    with pytest.raises(RuntimeError, match="寂静回廊"):
+        machine.next_action(team)
+    assert not machine.entered
+    runtime = FakeRuntime([team])
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
+    with pytest.raises(RuntimeError, match="寂静回廊"):
+        runner.run(max_cycles=1)
+    assert not runtime.clicks and not runtime.swipes and not machine.entered
 
 
 def test_returning_to_lobby_without_scanning_is_a_failure():

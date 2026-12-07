@@ -45,7 +45,7 @@ auto_game_unified/
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
 │  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（不按品牌分叉，兼容范围需验收）
-│  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
+│  ├─ pc_window.py          # PC 客户端窗口 I/O（默认 BitBlt 后台取图，可选前台客户区实时取图；点击、ESC、滑动、滚轮）
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）
 │  ├─ elevation.py          # UIPI 提权判断（对方窗口权限更高时点击会被静默拦掉）

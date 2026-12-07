@@ -16,6 +16,7 @@ from typing import Callable
 import numpy as np
 import psutil
 import pyautogui
+from PIL import ImageGrab
 
 
 RENDER_SIZE = (1920, 1080)
@@ -31,6 +32,9 @@ _MOUSEEVENTF_ABSOLUTE = 0x8000
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _GWL_STYLE = -16
+_GWL_EXSTYLE = -20
+_WS_EX_CLICK_THROUGH_LAYER = 0x00080000 | 0x00000020  # WS_EX_LAYERED | WS_EX_TRANSPARENT
+_GW_HWNDPREV = 3
 _WS_CAPTION = 0x00C00000
 _MONITOR_DEFAULTTONEAREST = 2
 _RESIZE_CHECKS = 10
@@ -519,6 +523,8 @@ class Epic7PcWindow:
         return canvas
 
     def capture(self) -> np.ndarray:
+        if self._input_mode == PC_INPUT_FOREGROUND:
+            return self._capture_foreground()
         # ⚠️ 后台抓帧会**偶发**失败（2026-11-01 实测：40 拍里失败 2 次，
         # 而且当时游戏既没最小化、甚至就在前台）。原因不是前台，是客户端正在重绘时
         # 那一帧拿不到内容。它不是「游戏关了」，一次重试基本就能拿到。
@@ -547,6 +553,55 @@ class Epic7PcWindow:
             f"已重试 {CAPTURE_ATTEMPTS} 次；"
             "可核查项：窗口是否被最小化、游戏是否正在加载或重新连接"
         )
+
+    def _capture_foreground(self) -> np.ndarray:
+        """Capture physical screen pixels inside the visible client rectangle."""
+        dpi_context = self._user32.SetThreadDpiAwarenessContext
+        dpi_context.argtypes = [ctypes.c_void_p]
+        dpi_context.restype = ctypes.c_void_p
+        previous = dpi_context(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        if not previous:
+            raise RuntimeError("前台截图无法获取物理像素坐标")
+        try:
+            hwnd = self.activate()
+            rect = self._validated_rect(hwnd)
+            box = (rect.left, rect.top, rect.left + rect.width, rect.top + rect.height)
+            self._check_visible_client(hwnd, box)
+            frame = ImageGrab.grab(bbox=box, all_screens=True)
+            self._check_visible_client(hwnd, box)
+            if self._rect(hwnd) != rect:
+                raise RuntimeError("前台截图期间游戏窗口发生移动或缩放")
+            return self._legacy_canvas(np.asarray(frame.convert("RGB")))
+        finally:
+            dpi_context(previous)
+
+    def _check_visible_client(self, hwnd: int, box: tuple[int, int, int, int]) -> None:
+        if self._user32.GetForegroundWindow() != hwnd:
+            raise RuntimeError("前台截图时游戏窗口失去焦点")
+        left, top, right, bottom = box
+        for x in (left + 1, right - 2):
+            for y in (top + 1, bottom - 2):
+                window = self._user32.WindowFromPoint(wintypes.POINT(x, y))
+                if self._user32.GetAncestor(window, 2) != hwnd:  # GA_ROOT
+                    raise RuntimeError("前台截图需要完整显示游戏客户区")
+        # ImageGrab excludes layered windows by default. A click-through layered
+        # overlay (e.g. a cursor visualizer) can span the entire virtual desktop.
+        other = self._user32.GetWindow(hwnd, _GW_HWNDPREV)
+        while other:
+            style = self._user32.GetWindowLongW(wintypes.HWND(other), _GWL_EXSTYLE)
+            click_through_layer = (style & _WS_EX_CLICK_THROUGH_LAYER) == _WS_EX_CLICK_THROUGH_LAYER
+            if self._user32.IsWindowVisible(other) and not click_through_layer:
+                bounds = self._outer_rect(other)
+                if (bounds.width > 0 and bounds.height > 0
+                        and bounds.left < right and bounds.left + bounds.width > left
+                        and bounds.top < bottom and bounds.top + bounds.height > top):
+                    cloaked = wintypes.DWORD()
+                    ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                        other, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+                    )
+                    if not cloaked.value:
+                        raise RuntimeError("游戏客户区被其他窗口遮挡，移开遮挡窗口后可以重新检测")
+            other = self._user32.GetWindow(other, _GW_HWNDPREV)
 
     def _capture_client_bitblt(self, hwnd) -> np.ndarray | None:
         """Capture the live client surface without bringing the game forward."""
@@ -778,8 +833,7 @@ class Epic7PcWindow:
         # 「前置 → 注入 → 还原原来的窗口」，窗口来回切换会**一闪一闪**，很烦。
         # 助手被游戏盖住不影响任何事（日志照常落盘），所以就让游戏一直待在最前。
         #
-        # 注意：这与「截图不前置」是两件事 —— 抓帧走 BitBlt，不需要窗口在最前；
-        # 只有 SendInput 需要，所以只有点击/按键这两个入口才置前。
+        # 前台截图和 SendInput 都以置前的游戏客户区为准。
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False

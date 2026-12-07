@@ -130,6 +130,8 @@ REGIONS = {
     "labyrinth_card": (150, 290, 1780, 140),
     # 迷宫列表右栏的「混乱的提雷尔城」条目文字。
     "labyrinth_entry": (1400, 190, 582, 940),
+    "list_title": (28, 251, 166, 103),
+    "list_column_label": (1565, 170, 285, 80),
     # 2026-11-06：同一行的**第二种外观**。PC 上这张卡片有「进行中/已完成」等不同画法，
     # 实测 11-06 那帧旧图只有 0.7138（阈 0.85），而新裁的这张 1.0000；
     # 但旧图在测试夹具「干净列表页」上是对的（换掉会让那条测试挂）。
@@ -138,23 +140,16 @@ REGIONS = {
     "labyrinth_entry_alt": (1400, 190, 582, 940),
     # 迷宫详情页右下角绿色「选择队伍」。这一页的排他锚点。
     "select_team_button": (1350, 960, 632, 172),
-    # 区域列表里「1区域」那一行的标签。**只是点击目标**，不进 ``_PAGES``。
-    # ⚠️ ``region_row1_label`` 的 y 起点必须留够余量（2026-11-03 实测修正）：
-    # 原来写 ``(990, 555, 400, 190)``（只在 y 555~745 里找），而 PC 客户端上
-    # 「1 区域」这一行实际在 **y≈467** —— 比区域下沿还高 88 像素。
-    # 后果不是"认不出"，而是**认错行**：锚点被迫在 555~745 里乱找，碰到 y=621
-    # 拿到 0.848（过了阈），于是 ``_region1_selected()`` 算 ``|691-621|=70 ≤ 90``
-    # ⇒ 误判「1 区域已选中」⇒ 不点 1 区域、直接选择队伍 ⇒ 进了 2 区域
-    # ⇒ 地图里没有通往流浪商人的出口，日志只报"找不到出口"，极难倒推。
-    # 放宽到 y 400~760：既覆盖 PC 的 467，也覆盖模拟器的原位置（555~745），
-    # 两端都不丢。模板是「1 区域」三个字，不会和下面「2 区域」那行互串。
-    "region_row1_label": (990, 400, 400, 360),
+    # 列表会把已选行滚到中间；选中四区时，一区在列表顶边，只露下半行。
+    "region_row1_label": (1010, 135, 145, 570),
+    "region_row1_lower_text": (1014, 148, 110, 530),
     # 区域列表里的金色圆角选中框（页内证据：判断选中的是不是区域 1）。
     # ⚠️ 区域必须**卡在区域列表这一栏**（x 990~1390 / y 555~1120）：
     # 写满全屏时它会在跳过剧情的帧上、暂停菜单帧上命中 0.8368~0.8618。
     "region_selected_box": (990, 555, 400, 565),
     # 准备战斗页右下角绿色「战斗开始」。这一页的排他锚点。
     "battle_start_button": (1350, 960, 632, 172),
+    "team_region1_name": (1370, 218, 192, 73),
     # 开场剧情右上角「跳过」。
     "skip_button": (1700, 55, 282, 95),
     # ---- 迷宫内 ----
@@ -245,6 +240,9 @@ THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 # 抬到 0.85 让两页这层更干净。
 THRESHOLDS["labyrinth_entry"] = 0.85
 THRESHOLDS["labyrinth_entry_alt"] = 0.85
+THRESHOLDS["list_title"] = THRESHOLDS["list_column_label"] = 0.90
+THRESHOLDS["region_row1_lower_text"] = 0.89
+THRESHOLDS["team_region1_name"] = 0.90
 
 # 列表卡片的条目在右栏约 y=480；详情页右上角 y≈203 也会显示同名标题。
 SHARED_TEXT_ANCHORS = {
@@ -339,7 +337,11 @@ _TEXT_ATOMS = frozenset({
 })
 
 
-def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
+def build_labyrinth_stone_evidence(
+    template_dir: Path,
+    *,
+    list_anchors: tuple[tuple[str, ...], ...] = (("labyrinth_entry",),),
+) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
             key=key,
@@ -352,7 +354,7 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
     pages = tuple(
-        replace(page, any_of=(("labyrinth_entry",),))
+        replace(page, any_of=list_anchors)
         if page.key == "labyrinth_stone.labyrinth_list"
         else replace(page, required=(*page.required, "region_row1_label"))
         if page.key == "labyrinth_stone.labyrinth_detail"

@@ -299,6 +299,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertFalse(canvas[:, 1920:].any())
 
     def test_capture_uses_background_bitblt_without_activation(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
         source = np.full((1080, 1920, 3), 127, dtype=np.uint8)
         with (
             patch.object(self.game, "_find_window", return_value=123),
@@ -322,7 +323,28 @@ class PcWindowSafetyTests(unittest.TestCase):
         screenshot.assert_not_called()
         np.testing.assert_array_equal(source, canvas[52:, :1920])
 
+    def test_foreground_capture_uses_visible_client_pixels_and_checks_after_grab(self):
+        rect = WindowRect(-1930, 20, 1920, 1080)
+        self.game._user32 = MagicMock()
+        image = np.full((1080, 1920, 3), (31, 12, 93), dtype=np.uint8)
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_validated_rect", return_value=rect),
+            patch.object(self.game, "_rect", return_value=rect),
+            patch.object(self.game, "_check_visible_client") as visible,
+            patch.object(self.game, "_capture_client_bitblt") as background,
+            patch.object(pc_window.ImageGrab, "grab", return_value=_FakeImage(image)) as grab,
+        ):
+            canvas = self.game.capture()
+            grab.assert_called_once_with(bbox=(-1930, 20, -10, 1100), all_screens=True)
+            np.testing.assert_array_equal(image, canvas[52:, :1920])
+            visible.side_effect = [None, RuntimeError("遮挡")]
+            with self.assertRaisesRegex(RuntimeError, "遮挡"):
+                self.game.capture()
+            background.assert_not_called()
+
     def test_capture_stops_without_activation_when_bitblt_fails(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
         with (
             patch.object(self.game, "_sleep") as wait,
             patch.object(self.game, "_find_window", return_value=123),
@@ -349,8 +371,22 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertEqual(pc_window.CAPTURE_ATTEMPTS - 1, wait.call_count)
         activate.assert_not_called()
         screenshot.assert_not_called()
-        activate.assert_not_called()
-        screenshot.assert_not_called()
+
+    def test_foreground_rejects_small_occluding_window_but_allows_cursor_layer(self):
+        api = self.game._user32 = MagicMock()
+        api.GetForegroundWindow.return_value = 123
+        api.GetAncestor.return_value = 123
+        api.IsWindowVisible.return_value = True
+        api.GetWindow.side_effect = [456, 456, 0]
+        api.GetWindowLongW.side_effect = [0, 0x80020]
+        box = (10, 20, 1930, 1100)
+        with (
+            patch.object(self.game, "_outer_rect", return_value=WindowRect(80, 90, 20, 10)),
+            patch.object(pc_window.ctypes.windll.dwmapi, "DwmGetWindowAttribute"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "遮挡"):
+                self.game._check_visible_client(123, box)
+            self.game._check_visible_client(123, box)
 
     def test_click_subtracts_legacy_top_padding_before_sending_input(self):
         with (
@@ -586,7 +622,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.game._user32.GetWindowLongW.return_value = 0x00C00000
         with (
             patch.object(self.game, "_find_window", return_value=123),
-            patch.object(self.game, "activate"),
+            patch.object(self.game, "activate", return_value=123),
             patch.object(
                 self.game,
                 "_rect",

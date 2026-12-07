@@ -1,14 +1,13 @@
 """Check the real PC route assembly without a game window or input."""
 
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import MagicMock
 
-import cv2
 import pytest
 
 from auto_game_unified import main as entry
 from auto_game_unified.core import matcher
+from auto_game_unified.tests.fixture_images import track_template_reads
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
@@ -46,15 +45,7 @@ def assembly(monkeypatch):
     # A warm cache can hide template reads from an earlier legacy or shared run.
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     image_reads = []
-    imread = cv2.imread
-
-    def track_image_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
-        if path.is_relative_to(TEMPLATE_ROOT):
-            image_reads.append(path.relative_to(TEMPLATE_ROOT))
-        return imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", track_image_read)
+    track_template_reads(monkeypatch, TEMPLATE_ROOT, image_reads)
 
     def assemble(route):
         spec = replace(MODE_SPECS[route], runner_type=runner_type)

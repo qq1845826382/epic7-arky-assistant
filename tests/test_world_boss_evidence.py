@@ -121,6 +121,7 @@ def test_every_route_fixture_maps_to_its_own_page_or_is_intentionally_unmapped()
         "team_config": "world_boss.team_config",
         "battle_result": "world_boss.result",
         "level_reward": "world_boss.level_reward",
+        "level_reward_confirm_pc_20261207": "world_boss.level_reward_confirm",
     }
 
     for fixture, page_key in expected.items():

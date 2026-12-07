@@ -196,7 +196,7 @@ class NavigationTests(unittest.TestCase):
         ② 两者分数**基本一致**（差别极小）—— 一旦有人把会变的上半截再裁回去，
            这两张帧的分数就会明显拉开，②会立刻红。
         """
-        _novice, regular = build_navigation_templates(TEMPLATES).novice_arena
+        regular = build_navigation_templates(TEMPLATES).novice_arena[1]
         region = (400, 780, 650, 352)
         threshold = 0.82
 
@@ -224,7 +224,7 @@ class NavigationTests(unittest.TestCase):
         注：新的纯字形候选在新手帧上也会命中（`竞技场` 是 `新手竞技场` 的后缀），
         这**无害** —— 同一颗按钮、同一个点击目标；这里只钉住旧候选本身还成立。
         """
-        novice, _regular = build_navigation_templates(TEMPLATES).novice_arena
+        novice = build_navigation_templates(TEMPLATES).novice_arena[0]
         score = find_best_template(
             fixture("arena_mode"),
             novice,
@@ -232,6 +232,18 @@ class NavigationTests(unittest.TestCase):
             reference_size=REFERENCE_SIZE,
         ).score
         self.assertGreaterEqual(score, 0.82)
+
+    def test_pc_arena_mode_uses_the_regular_entry_and_rejects_world_arena(self):
+        screen = fixture("arena_mode_pc_rank_20261205")
+        navigator = self.navigator([])
+        self.assertEqual(navigator.observe(screen).name, "arena_mode")
+        entry = navigator._locate(screen, "novice_arena")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.center, (704, 1055))
+        # Leave the page title and both world-arena cards visible.
+        screen[780:, 400:1010] = 0
+        self.assertIsNone(navigator._locate(screen, "novice_arena"))
+        self.assertNotEqual(navigator.observe(screen).name, "arena_mode")
 
     def test_battle_entry_ignores_the_event_badge_hanging_over_another_row(self):
         """回归守卫（2026-10-19 08:14 每日任务实跑 ✗ 迷宫强化石）：「战斗」入口的模板

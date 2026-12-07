@@ -11,7 +11,7 @@ from typing import Any, Callable
 import numpy as np
 
 from auto_game_unified.core.elevation import privilege_warning_for
-from auto_game_unified.core.pc_window import Epic7PcWindow
+from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import (
@@ -153,6 +153,7 @@ def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
 def run_preflight(
     *,
     window_backend: str = "emulator",
+    pc_input_mode: str = PC_INPUT_BACKGROUND,
     window_factory: Callable[[], Epic7Window] = Epic7Window,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
@@ -161,7 +162,10 @@ def run_preflight(
         return PreflightReport(PreflightStatus.BLOCK, "首版仅支持 64 位 Windows")
 
     if window_backend == "pc":
-        return _probe_pc(pc_window_factory())
+        window = pc_window_factory()
+        if pc_input_mode != PC_INPUT_BACKGROUND:
+            window.set_input_mode(pc_input_mode)
+        return _probe_pc(window)
 
     probe: Epic7Window | None = None
     try:

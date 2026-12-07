@@ -288,6 +288,23 @@ class TheaterListTests(unittest.TestCase):
             self.assertEqual(len(saved), 1, "同一张海报不该重复存")
             self.assertEqual(action.name, "enter-theater", "存样不许影响主线决策")
 
+    def test_snapshot_writes_under_non_ascii_directory(self) -> None:
+        """中文诊断目录下样张必须真实落盘（2026-12-02：imwrite 对非 ASCII
+        路径静默返回 False，旧代码查不到这个失败，样张会永久缺失）。"""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = machine(MoonlightState.LIST)
+            probe.runtime = SimpleNamespace(  # type: ignore[attr-defined]
+                diagnostic_dir=Path(tmp) / "中文目录",
+                log=lambda _message: None,
+            )
+            probe.next_action(load("list_free"))
+            saved = sorted(
+                (Path(tmp) / "中文目录" / "theater_samples").glob("list_*.png")
+            )
+            self.assertEqual(len(saved), 1)
+
     def test_snapshotting_never_raises_without_a_runtime(self) -> None:
         """状态机在单元测试里是裸构造的（没有 runtime）⇒ 存样必须安静跳过。"""
         probe = machine(MoonlightState.LIST)

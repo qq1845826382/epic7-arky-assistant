@@ -74,6 +74,7 @@ class DesktopController:
             return
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
+        self.pc_input_mode = state.pc_input_mode
         self.countdown_reminder = state.countdown_reminder
         names = [
             mode for mode in state.selection
@@ -275,7 +276,7 @@ class DesktopController:
                 backend=self.selected_backend,
                 # 只有 PC 后端才有「输入通道」这回事；模拟器一律走原来的路径。
                 pc_input_mode=(
-                    PC_INPUT_BACKGROUND
+                    self.pc_input_mode
                     if self.selected_backend == "pc"
                     else PC_INPUT_FOREGROUND
                 ),

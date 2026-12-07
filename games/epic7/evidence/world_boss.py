@@ -95,6 +95,8 @@ REGIONS = {
     "team_config_auto": (100, 1000, 300, 110),
     # 「战斗级别奖励」弹窗标题（弹窗本体在画面中上部）。
     "level_reward_title": (600, 120, 800, 160),
+    "level_reward_title_pc": (780, 145, 360, 105),
+    "level_reward_confirm": (892, 946, 134, 94),
     # 结算页右上角「战斗结果」，避开右下角的确认按钮（跨路线共用，不可独占）。
     "result_title": (1400, 50, 400, 110),
     # 行动力不足弹窗（与 story 共用同一套模板，复用它的搜索区域）。
@@ -145,9 +147,10 @@ _PAGES = (
         required=("result_title",),
         # 奖励弹窗是压暗的结算页，``result_title`` 在那上面还有 0.7103；
         # 靠奖励弹窗自己的标题排他（见模块 docstring 第 2 条）。
-        forbidden=("level_reward_title",),
+        forbidden=("level_reward_title", "level_reward_title_pc"),
     ),
     PageEvidence("world_boss.level_reward", required=("level_reward_title",)),
+    PageEvidence("world_boss.level_reward_confirm", required=("level_reward_title_pc", "level_reward_confirm")),
 )
 
 

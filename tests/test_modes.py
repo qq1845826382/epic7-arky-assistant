@@ -121,6 +121,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "world_boss.team_config",
                 "world_boss.result",
                 "world_boss.level_reward",
+                "world_boss.level_reward_confirm",
             },
             {page.key for page in machine.templates.evidence.pages},
         )
@@ -208,6 +209,7 @@ class RouteHookRegistryTests(unittest.TestCase):
             "opponent_preference": "none",
             # 对手来源默认玩家对战；NPC 页签为固定阵容，玩家页签不可挑战会改打 NPC。
             "opponent_source": "player",
+            "battle_mode": "normal",
             # 名单默认两份都空 = 不筛选；冲突处置默认黑名单优先。
             "hero_blacklist": (),
             "hero_whitelist": (),
@@ -233,6 +235,7 @@ class RouteHookRegistryTests(unittest.TestCase):
                 "max_skystone_purchases": 2,
                 "opponent_preference": "highest",
                 "opponent_source": "npc",
+                "battle_mode": "prefer_quick",
                 "hero_blacklist": ["维多丽卡", "维多丽卡", " 安洁莉卡 "],
                 "hero_list_conflict": "whitelist",
             },
@@ -243,6 +246,7 @@ class RouteHookRegistryTests(unittest.TestCase):
         self.assertEqual(2, chosen["max_skystone_purchases"])
         self.assertEqual("highest", chosen["opponent_preference"])
         self.assertEqual("npc", chosen["opponent_source"])
+        self.assertEqual("prefer_quick", chosen["battle_mode"])
         # 名单去重、去空白，按声明清洗；冲突处置照样透传。
         self.assertEqual(("维多丽卡", "安洁莉卡"), chosen["hero_blacklist"])
         self.assertEqual("whitelist", chosen["hero_list_conflict"])

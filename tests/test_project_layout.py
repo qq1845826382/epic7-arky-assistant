@@ -171,6 +171,11 @@ class ProjectLayoutTests(unittest.TestCase):
             "failed_first_opponent.png",
             "free_refresh_confirm_live_20260814.png",
             "quick_battle_selected_live_20260826.png",
+            "quick_nine_pc_20261207.png",
+            "quick_normal_pc_20261207.png",
+            "quick_ready_pc_20261207.png",
+            "quick_returned_pc_20261207.png",
+            "quick_victory_pc_20261207.png",
             "normal_battle_ready_live_20260826.png",
             # 2026-09-25 真机票耗尽帧。它钉住了「竞技场的终点是购买旗帜弹窗」这个
             # 事实 —— 收尾的 `_dismiss_purchase_popup` 就是照它写的判据。
@@ -421,6 +426,7 @@ class ProjectLayoutTests(unittest.TestCase):
             # 它给 `test_world_boss_runner` 的入场读数用：2/2 才允许进场，
             # 0/2 必须判「今天打完了」。删掉它，那组用例会因为缺图直接变红。
             "worldboss_home_2of2_live_20261127.png",
+            "level_reward_confirm_pc_20261207.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_world_boss"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})

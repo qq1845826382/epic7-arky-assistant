@@ -15,11 +15,15 @@ from typing import Any, Mapping, Sequence
 import cv2
 import numpy as np
 
+from auto_game_unified.core.image_io import write_image
+
 
 def _write_rgb_png(path: Path, image: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(path), cv2.cvtColor(image, cv2.COLOR_RGB2BGR)):
-        raise OSError(f"无法写入诊断图片: {path}")
+    try:
+        write_image(path, cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    except OSError as error:
+        raise OSError(f"无法写入诊断图片: {path}") from error
 
 
 def _crop(

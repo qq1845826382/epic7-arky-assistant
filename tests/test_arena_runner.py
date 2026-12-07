@@ -9,7 +9,7 @@ from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import matching_backend
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaOutcome,
@@ -35,6 +35,82 @@ def fixture(name: str) -> np.ndarray:
 
 
 class ArenaRunnerTests(unittest.TestCase):
+    def test_preferred_quick_battle_uses_daily_count_and_counts_only_the_return(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
+        machine.battle_mode = "prefer_quick"
+        normal = fixture("quick_normal_pc_20261207")
+        quick = fixture("quick_nine_pc_20261207")
+        result = fixture("quick_victory_pc_20261207")
+        returned = fixture("quick_returned_pc_20261207")
+        switch = machine.next_action(normal)
+        self.assertEqual("switch-to-quick-battle", switch.name)
+        self.assertIsNone(machine.action_target_state(normal, switch))
+        machine.commit(switch, machine.action_target_state(quick, switch))
+        launch = machine.next_action(quick)
+        self.assertEqual("quick-battle-start", launch.name)
+        self.assertTrue(launch.irreversible)
+        self.assertIn("9/10", launch.reason)
+        self.assertIsNone(machine.action_target_state(quick, launch))
+        machine.commit(launch, machine.action_target_state(result, launch))
+        self.assertEqual(ArenaOutcome.WIN, machine.observe_outcome(result))
+        self.assertEqual(0, machine.completed_cycles)
+        confirm = machine.next_action(result)
+        machine.commit(confirm, machine.action_target_state(returned, confirm))
+        self.assertEqual(1, machine.completed_cycles)
+
+    def test_quick_battle_capture_failure_after_click_preserves_receipt(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
+        machine.battle_mode = "prefer_quick"
+        action = machine.next_action(fixture("quick_ready_pc_20261207"))
+        capture = MagicMock(side_effect=RuntimeError("前台取图失败"))
+        clicks = []
+        runner = ArenaRunner(machine, Runtime(capture, clicks.append, emit=lambda line: None),
+                             sleep=lambda seconds: None)
+        with self.assertRaisesRegex(PurchaseReceiptUnclear, "保留现场"):
+            runner._execute_quick_battle(action)
+        self.assertEqual([action.point], clicks)
+        self.assertEqual(0, machine.completed_cycles)
+
+    def test_quick_battle_stale_team_never_submits_twice(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
+        frame = fixture("quick_nine_pc_20261207")
+        clicks = []
+        elapsed = 0.0
+
+        def advance_time(seconds):
+            nonlocal elapsed
+            elapsed += seconds * 6
+
+        runtime = Runtime(lambda: frame, clicks.append, emit=lambda line: None, monotonic=lambda: elapsed)
+        runner = ArenaRunner(machine, runtime, sleep=advance_time, battle_mode="prefer_quick")
+        with self.assertRaises(PurchaseReceiptUnclear):
+            runner.run(max_cycles=1)
+        self.assertEqual(1, len(clicks))
+        self.assertEqual(0, machine.completed_cycles)
+
+    def test_quick_falls_back_for_zero_unreadable_and_dim_button(self):
+        quick = fixture("quick_ready_pc_20261207")
+        normal = fixture("quick_normal_pc_20261207")
+        # Retain the game's own 0/10 glyphs and leave the flag fraction intact.
+        zero = quick.copy()
+        zero[1048:1104, 779:800] = quick[1048:1104, 750:771]
+        unreadable = quick.copy()
+        unreadable[1048:1104, 750:911] = 0
+        dim = quick.copy()
+        dim[988:1098, 1160:1385] //= 3
+        for frame in (zero, unreadable, dim):
+            machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
+            machine.battle_mode = "prefer_quick"
+            switch = machine.next_action(frame)
+            self.assertEqual("switch-to-normal-battle", switch.name)
+            machine.commit(switch, machine.action_target_state(normal, switch))
+            self.assertEqual("battle-start", machine.next_action(normal).name)
+
+    def test_default_normal_mode_never_spends_a_daily_quick_use(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
+        self.assertEqual("switch-to-normal-battle", machine.next_action(fixture("quick_ready_pc_20261207")).name)
+        self.assertEqual("battle-start", machine.next_action(fixture("quick_normal_pc_20261207")).name)
+
     def test_challenge_retries_same_click_when_selected_source_remains(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),

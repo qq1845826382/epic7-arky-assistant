@@ -24,6 +24,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 "weekly_reward": "diamond",
                 # 2026-11-21：对手来源默认「玩家对战」，等于改动前的口径。
                 "opponent_source": "player",
+                "battle_mode": "normal",
                 "opponent_preference": "none",
                 # 两份名单默认为空 = 不筛选（改动前的行为）；冲突处置默认黑名单优先。
                 "hero_blacklist": (),

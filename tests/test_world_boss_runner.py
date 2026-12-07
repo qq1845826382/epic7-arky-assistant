@@ -91,6 +91,22 @@ def darkened(image: np.ndarray, scale: float) -> np.ndarray:
     return np.clip(image.astype(np.float32) * scale, 0, 255).astype(np.uint8)
 
 
+def test_opened_pc_level_reward_confirms_only_with_title_and_lit_button():
+    screen = fixture("level_reward_confirm_pc_20261207")
+    with matching_backend("pc"):
+        machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
+        action = machine.next_action(screen)
+        assert action.name == "confirm-level-reward"
+        assert action.point == CLICK_POINTS["confirm-level-reward"]
+        assert action.target_pages == ("战斗结算",)
+        assert machine.next_action(fixture("battle_result")).name == "confirm-result"
+        for top, bottom in ((160, 255), (940, 1040)):
+            masked = screen.copy()
+            masked[top:bottom] = 0
+            assert machine.observe_page(masked) is not WorldBossState.LEVEL_REWARD
+        assert machine.observe_page(darkened(screen, 0.15)) is not WorldBossState.LEVEL_REWARD
+
+
 def test_current_level_reward_rejects_dim_or_displaced_action():
     screen = fixture("level_reward_pc_live_20261203")
     displaced = screen.copy()

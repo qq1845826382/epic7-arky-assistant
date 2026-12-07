@@ -11,7 +11,28 @@ import cv2
 import numpy as np
 from PIL import Image
 
-_IMREAD = cv2.imread
+from auto_game_unified.core.image_io import read_image
+from auto_game_unified.core import matcher
+
+
+def track_template_reads(monkeypatch, root: Path, reads: list[Path]) -> None:
+    """Record real reads through both the ASCII and Unicode matcher paths."""
+    def track(reader):
+        def tracked(filename, *args, **kwargs):
+            image = reader(filename, *args, **kwargs)
+            path = Path(filename).resolve()
+            if image is not None and path.is_relative_to(root):
+                reads.append(path.relative_to(root))
+            return image
+        return tracked
+
+    monkeypatch.setattr(cv2, "imread", track(cv2.imread))
+    monkeypatch.setattr(matcher, "_imdecode_bytes", track(matcher._imdecode_bytes))
+
+# 走 core.image_io 而不是裸 ``cv2.imread``：Windows 官方构建的 OpenCV 用
+# ANSI 路径（见 core/image_io 模块 docstring），仓库目录含中文（如本机
+# ``F:\Project\亚卡助手``）时 imread 对绝对路径一律返回 None —— 夹具
+# 全灭。此处保持与生产读侧同一套「字节读 + imdecode」口径。
 _OPEN = Image.open
 
 
@@ -105,7 +126,7 @@ class FixtureImageCache:
         return image.copy()
 
     def imread(self, path, flags=cv2.IMREAD_COLOR):
-        return self._read(self._key(path, ("cv2", flags)), lambda: _IMREAD(path, flags))
+        return self._read(self._key(path, ("cv2", flags)), lambda: read_image(path, flags))
 
     def open(self, fp, mode="r", formats=None):
         key = self._key(fp, "pil") if mode == "r" and formats is None else None
@@ -129,7 +150,7 @@ class FixtureImageCache:
 
     def read_rgb_fixture(self, path: Path, *, crop_to_reference: bool = True):
         def decode():
-            raw = _IMREAD(str(path), cv2.IMREAD_COLOR)
+            raw = read_image(path, cv2.IMREAD_COLOR)
             assert raw is not None, f"缺夹具 {path}"
             # The side-story captures include pixels outside the reference canvas.
             if crop_to_reference:

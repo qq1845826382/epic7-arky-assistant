@@ -454,14 +454,14 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
     source = dialog._controls["opponent_source"]
     try:
         assert tuple(option.key for option in dialog._options) == (
-            "weekly_reward", "opponent_source",
+            "weekly_reward", "opponent_source", "battle_mode",
             "opponent_preference", "hero_blacklist", "hero_whitelist",
             "hero_list_conflict",
             "refresh_mode", "max_gold_refreshes", "ticket_mode",
             "max_skystone_purchases",
         )
         assert [option.group for option in dialog._options] == (
-            ["基础设置"] * 2 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
+            ["基础设置"] * 3 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
         )
 
         source.setCurrentIndex(source.findData("npc"))
@@ -472,7 +472,7 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
         ):
             assert not dialog._rows[key].isHidden(), key
             assert not dialog._rows[key].isEnabled(), key
-        for key in ("weekly_reward", "opponent_source", "refresh_mode", "ticket_mode"):
+        for key in ("weekly_reward", "opponent_source", "battle_mode", "refresh_mode", "ticket_mode"):
             assert dialog._rows[key].isEnabled(), key
         # 资源默认「仅免费刷新 / 仅友情点」，对应次数上限仍置灰。
         for key in ("max_gold_refreshes", "max_skystone_purchases"):

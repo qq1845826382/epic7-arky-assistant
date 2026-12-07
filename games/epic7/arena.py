@@ -44,6 +44,7 @@ from auto_game_unified.games.epic7.battle_controls import (
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7.arena_points import read_opponent_points
+from auto_game_unified.games.epic7.arena_quick import ArenaQuickControls
 from auto_game_unified.games.epic7.hero_match import (
     TIER_NORMAL,
     TIER_WHITE,
@@ -467,6 +468,7 @@ class ArenaTemplates:
     skystone_ticket_offer: "np.ndarray | None" = None
     threshold: float = 0.98
     quick_battle: QuickBattleDetector | None = None
+    quick_controls: ArenaQuickControls | None = None
     evidence: EvidenceProfile | None = None
     pc: bool = False
     # 全局断网文案模板：判奖等待器用它排除「遮罩压暗红点」的误判。
@@ -564,6 +566,7 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
             else None
         ),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
+        quick_controls=ArenaQuickControls(template_dir),
         threshold=0.98,
         evidence=evidence,
         pc=is_pc(template_dir),
@@ -637,6 +640,7 @@ class ArenaStateMachine:
     # 路线可选项由 Runner 装配后注入；默认值与 ``route_options`` 的声明一致。
     # 放在类上是为了让「不经过 Runner」的状态机测试也保持改动前的行为。
     refresh_mode = "free"
+    battle_mode = "normal"
     max_gold_refreshes = 0
     ticket_mode = "friendship"
     max_skystone_purchases = 0
@@ -734,6 +738,7 @@ class ArenaStateMachine:
         # 默认 ``player`` 与改动前行为一致（先切回交战对手，切不动就打 NPC）。
         # 选 ``npc`` 时反过来：停在交战对手页就点一次「NPC对战」，之后照常选行。
         self.opponent_source = "player"
+        self._quick_switch_tried = False
         # 本轮打过哪几种：``player`` = 交战对手，``npc`` = NPC 对战。
         # 结算行要写清是哪一种（用户 2026-11-16 要求）；两种都打过就都写。
         self.battle_kinds: set[str] = set()
@@ -748,6 +753,10 @@ class ArenaStateMachine:
         if action.name == "confirm-result":
             self._cycle_pending = True
         self.state = target
+        if action.name in {"switch-to-quick-battle", "switch-to-normal-battle"}:
+            self._quick_switch_tried = True
+        if target is ArenaState.LIST or action.name == "challenge" or action.name in _PURCHASE_ACTIONS:
+            self._quick_switch_tried = False
         if action.name == "challenge" and target is ArenaState.TEAM:
             self._selected_opponent = None
         if (
@@ -781,6 +790,7 @@ class ArenaStateMachine:
         """
         self.state = state
         self.resumed_from = state
+        self._quick_switch_tried = False
         self._selected_opponent = None
         self._reset_points()
         self._cycle_pending = state is ArenaState.CONFIRMING
@@ -790,7 +800,7 @@ class ArenaStateMachine:
         # 与导航层、视觉诊断共用 ``locate_with_fallback``（同一把尺子）：
         # 原样优先，原样不过阈才用低通补一次。2026-11-01：PC 上对手列表页
         # 原样只有 0.841（阈 0.88）⇒ 导航认得出、路线认不出，就是因为少走这一步。
-        return locate_with_fallback(
+        match = locate_with_fallback(
             template_name,
             screen,
             getattr(self.templates, template_name),
@@ -798,6 +808,20 @@ class ArenaStateMachine:
             region=self._REGIONS[template_name],
             reference_size=self._REFERENCE_SIZE,
         )
+        controls = self.templates.quick_controls
+        if match is not None or controls is None:
+            return match
+        if template_name == "confirm":
+            ok = controls.locate(screen, "result_ok")
+            if ok and _enabled_green_confirm(screen, ok.center) and controls.locate(screen, "result_details"):
+                return ok
+        if template_name == "result_victory":
+            return controls.locate(screen, "quick_victory")
+        if template_name == "list_ready":
+            challenge = controls.locate(screen, "npc_list_challenge")
+            if challenge and not _enabled_green_confirm(screen, challenge.center) and self._on_npc_page(screen):
+                return challenge
+        return None
 
     def _visible(self, screen: np.ndarray, template_name: str) -> bool:
         return self._locate(screen, template_name) is not None
@@ -1098,17 +1122,20 @@ class ArenaStateMachine:
             ) is EvidenceState.SAFE
             return selected and not self._shared_refresh_popup_visible(screen)
         if state == ArenaState.TEAM:
-            normal_start = self._locate(screen, "battle_start")
-            return observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=normal_start,
-            ).mode is not PreBattleMode.UNKNOWN
+            return self._team_mode(screen) is not PreBattleMode.UNKNOWN
         return self._visible(screen, self._STATE_TEMPLATE[state]) and not (
             state == ArenaState.LIST and self._shared_refresh_popup_visible(screen)
         )
 
+    def _team_mode(self, screen: np.ndarray) -> PreBattleMode:
+        return observe_pre_battle(
+            self.templates.quick_battle, screen, normal_start=self._locate(screen, "battle_start"),
+        ).mode
+
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
+        if action.name in {"switch-to-quick-battle", "quick-battle-start"}:
+            expected = PreBattleMode.NORMAL if action.name == "switch-to-quick-battle" else PreBattleMode.QUICK
+            return not self._ticket_popup_visible(screen) and self._team_mode(screen) is expected
         if action.name in ("select-skystone-offer", "purchase-skystone-ticket"):
             # 来源仍在 = 旗帜购买弹窗未关闭；此时不可重复执行不可逆的购买。
             return self._ticket_popup_visible(screen)
@@ -1160,6 +1187,19 @@ class ArenaStateMachine:
         screen: np.ndarray,
         action: Action,
     ) -> ArenaState | None:
+        if action.name == "quick-battle-start":
+            if self._ticket_popup_visible(screen):
+                return ArenaState.TEAM
+            if self._visible(screen, "confirm") and (
+                self.templates.quick_controls.locate(screen, "result_details")
+                or self.observe_outcome(screen) is not ArenaOutcome.UNKNOWN
+            ):
+                return ArenaState.RESULT
+            return None
+        if action.name == "switch-to-quick-battle":
+            if not self._ticket_popup_visible(screen) and self._team_mode(screen) is PreBattleMode.QUICK:
+                return ArenaState.TEAM
+            return None
         if action.name in _PURCHASE_ACTIONS:
             # 购买回执不是「队伍页出现」：弹窗还在时，后面那层队伍页照样能被
             # battle_start 命中（PC 真机帧 0.9379），把它当回执就会再次提交购买。
@@ -1504,11 +1544,30 @@ class ArenaStateMachine:
             raise RuntimeError("结果确认后应回到对手列表")
 
         if self.state == ArenaState.TEAM:
+            normal = self._locate(screen, "battle_start")
             pre_battle = observe_pre_battle(
                 self.templates.quick_battle,
                 screen,
-                normal_start=self._locate(screen, "battle_start"),
+                normal_start=normal,
             )
+            controls = self.templates.quick_controls
+            if self.battle_mode == "prefer_quick" and controls is not None:
+                if pre_battle.mode is PreBattleMode.QUICK:
+                    available = controls.available(screen)
+                    if available:
+                        button, remaining, total = available
+                        return Action(
+                            name="quick-battle-start", point=button.center, source_state=ArenaState.TEAM,
+                            target_states=(ArenaState.RESULT, ArenaState.TEAM), irreversible=True,
+                            reason=f"蓝色快速对战已点亮，每日剩余 {remaining}/{total}",
+                        )
+                elif pre_battle.mode is PreBattleMode.NORMAL and not self._quick_switch_tried:
+                    switch = controls.locate(screen, "normal_lightning")
+                    if switch:
+                        return Action(
+                            name="switch-to-quick-battle", point=switch.center, source_state=ArenaState.TEAM,
+                            target_states=(ArenaState.TEAM,), reason="点击普通开战右侧的闪电，再核对每日次数",
+                        )
             if (
                 pre_battle.mode is PreBattleMode.QUICK
                 and pre_battle.switch_point is not None
@@ -1867,6 +1926,7 @@ class ArenaRunner(TransactionalRunnerBase):
         ticket_mode: str = "friendship",
         max_skystone_purchases: int = 0,
         opponent_source: str = "player",
+        battle_mode: str = "normal",
         opponent_preference: str = "none",
         hero_blacklist: Sequence[str] | None = None,
         hero_whitelist: Sequence[str] | None = None,
@@ -1897,6 +1957,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self.opponent_source = opponent_source
         self.opponent_preference = opponent_preference
         self.machine.opponent_source = opponent_source
+        self.machine.battle_mode = battle_mode
         self.machine.refresh_mode = refresh_mode
         self.machine.max_gold_refreshes = max_gold_refreshes
         self.machine.ticket_mode = ticket_mode
@@ -2050,6 +2111,8 @@ class ArenaRunner(TransactionalRunnerBase):
         ⚠️ 与远征的差别（那边是「当前状态超时」两档相等、45 秒一刀切）是**真差别**，
         抽取时原样保留：远征的路线节拍与竞技场不是一回事。
         """
+        if action.name == "switch-to-quick-battle":
+            return 10, 10
         absolute = min(
             180,
             max(self._TIMEOUT_SECONDS[target] for target in action.target_states),
@@ -2092,6 +2155,8 @@ class ArenaRunner(TransactionalRunnerBase):
         其余动作沿用基类口径。返回非 None ⇒ 基类记「不重试」原因并只等。
         """
         action = self._current_action
+        if action is not None and action.name == "switch-to-quick-battle":
+            return "本轮仅尝试切入快速模式一次，等待队伍页确认"
         if action is not None and getattr(action, "irreversible", False):
             return "不可逆动作已提交一次，回执未明前禁止重发同一坐标"
         return super()._retry_block_reason(screen, frozen)
@@ -2099,6 +2164,16 @@ class ArenaRunner(TransactionalRunnerBase):
     def _transition_failure_message(
         self, action: Action, attempts: int, diagnostic: Any
     ) -> Optional[str]:
+        if action.name == "switch-to-quick-battle":
+            frame = self.runtime.last_frame()
+            if frame is not None and self.machine.action_source_visible(frame, action):
+                self.machine._quick_switch_tried = True
+                self.runtime.log("模式=竞技场 快速切换未生效，已确认普通队伍页，继续普通对战")
+                return None
+        if action.name == "quick-battle-start":
+            raise PurchaseReceiptUnclear(
+                f"快速对战已提交一次，未确认结算或缺旗弹窗，已保留现场。诊断 {diagnostic}"
+            )
         if action.name in _PURCHASE_ACTIONS:
             # 弹窗没关只是「回执未明」，不是「游戏明确拒绝」—— 没有拒绝证据就不能
             # 按资源耗尽收尾，更不能点取消抹掉现场。抛专用异常穿透主循环，停下对账。
@@ -2230,6 +2305,20 @@ class ArenaRunner(TransactionalRunnerBase):
         基类 ``_run_committed_battle`` 正常打完时调这里（竞技场口径的落点）。
         """
         self._record_outcome(cycle=cycle)
+
+    def _execute_quick_battle(self, action: Action) -> None:
+        try:
+            self._execute_transition(action)
+        except (ManualStop, PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed):
+            raise
+        except (OSError, RuntimeError) as error:
+            # A foreground capture or input can fail after the game has accepted the click.
+            # Propagate the same preserve-screen contract as an unconfirmed receipt.
+            raise PurchaseReceiptUnclear(
+                f"无法确认快速对战提交结果，保留现场，请核对旗帜与每日次数。原因={error}"
+            ) from error
+        if self.machine.state is ArenaState.RESULT:
+            self._after_result_state(cycle=self.machine.completed_cycles + 1)
 
     def _record_outcome(self, *, cycle: int) -> None:
         """结算页刚确认，就地记下这一局的胜负。
@@ -2493,7 +2582,10 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             self._current_action = action
-            self._execute_transition(action)
+            if action.name == "quick-battle-start":
+                self._execute_quick_battle(action)
+            else:
+                self._execute_transition(action)
             if (
                 action.name == "switch-to-normal-battle"
                 and self.machine.state is ArenaState.BATTLE

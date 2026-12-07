@@ -1366,7 +1366,9 @@ def _pc_live_precondition(window_backend: str) -> str | None:
     # 延迟导入：模拟器路线不该为 PC 专用的检查付出启动开销。
     from auto_game_unified.desktop import preflight as preflight_module
 
-    report = preflight_module.run_preflight(window_backend="pc")
+    report = preflight_module.run_preflight(
+        window_backend="pc", pc_input_mode=os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND)
+    )
     if report.status is preflight_module.PreflightStatus.PASS:
         return None
     return f"PC 后端实跑未就绪：{report.message}"

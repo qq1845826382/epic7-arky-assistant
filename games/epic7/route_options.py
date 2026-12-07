@@ -64,8 +64,6 @@ _STAMINA_OPTIONS = (
 
 ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     "arena": (
-        # 2026-11-28 确认稿：十项设置按「基础 / 玩家对战偏好 / 资源」三段展示。
-        # 键、默认值、值域一律未改；资源四项在 NPC 对战下仍然保留。
         RouteOption(
             key="weekly_reward",
             label="周结算奖励",
@@ -88,6 +86,15 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
                 ("player", "玩家对战"),
                 ("npc", "NPC 对战"),
             ),
+            group="基础设置",
+        ),
+        RouteOption(
+            key="battle_mode",
+            label="对战方式",
+            kind="choice",
+            default="normal",
+            note="优先快速对战会使用每日快速次数；不可用时进行普通对战。",
+            choices=(("normal", "普通对战"), ("prefer_quick", "优先快速对战")),
             group="基础设置",
         ),
         RouteOption(

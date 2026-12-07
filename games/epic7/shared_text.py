@@ -3,6 +3,7 @@
 from dataclasses import replace
 from functools import lru_cache
 import math
+import re
 
 import cv2
 import numpy as np
@@ -37,6 +38,28 @@ def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
         ("".join(text.split()), float(score), np.asarray(box).mean(axis=0) / scale)
         for box, text, score in lines or ()
     )
+
+
+def read_fraction(screen: np.ndarray, region: tuple[int, int, int, int],
+                  reference_size: tuple[int, int]) -> tuple[int, int] | None:
+    """Read a single complete remaining/total counter within its own ROI."""
+    x, y, w, h = region
+    sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+    crop = screen[round(y * sy):round((y + h) * sy), round(x * sx):round((x + w) * sx)]
+    if not crop.size:
+        return None
+    try:
+        lines = _read_region(crop.tobytes(), crop.shape)
+    except Exception:
+        return None
+    if len(lines) != 1:
+        return None
+    text, score, _ = lines[0]
+    match = re.fullmatch(r"([0-9]{1,2})[/／]([0-9]{1,2})", text)
+    if not match or not score >= 0.70:
+        return None
+    remaining, total = map(int, match.groups())
+    return (remaining, total) if 0 <= remaining <= total and total > 0 else None
 
 
 def find_exact_text(

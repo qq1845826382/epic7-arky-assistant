@@ -71,6 +71,7 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "battle_result": ("战斗结算", WorldBossState.RESULT),
     "level_reward": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     "level_reward_pc_live_20261203": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
+    "level_reward_confirm_pc_20261207": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     # ── 2026-11-03 PC 客户端实跑帧 ──────────────────────────────────
     # 接力（resume）在 PC 上必须同样能落脚：11-03 实跑就是靠它跳过回大厅与路线
     # 导航、直接从「世界首领战主页」接着跑。这四张对应 `templates/world_boss/pc/`
@@ -90,10 +91,6 @@ KNIGHTS_HOME_FIXTURES = (
     # 补 `pc/knights_title.png` 后 1.0000 —— 详情见 test_world_boss_evidence.py。
     "knights_home_pc_live_20261103",
 )
-
-# PC 实跑帧统一后缀。带这个后缀的夹具要用 **PC 模板集**判：
-# `pc/` 覆盖图只在 pc 后端起效，拿模拟器模板集去量它们必然全 None。
-PC_FIXTURE_SUFFIX = "_pc_live_20261103"
 
 # 刻意不接：理由是三类完全不同的东西（见模块 docstring）。
 REFUSED_FIXTURES = (
@@ -145,7 +142,7 @@ def _machine(backend: str = "emulator") -> WorldBossStateMachine:
 
 def _machine_for(name: str) -> WorldBossStateMachine:
     """夹具名决定用哪套模板：PC 实跑帧走 pc 后端，其余走模拟器那套。"""
-    backend = "pc" if name.endswith(PC_FIXTURE_SUFFIX) else "emulator"
+    backend = "pc" if "_pc_" in name else "emulator"
     return _machine(backend)
 
 

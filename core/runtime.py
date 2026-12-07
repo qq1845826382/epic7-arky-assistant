@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.failure_history import FailureHistory
+from auto_game_unified.core.image_io import write_image
 from auto_game_unified.core.vision_session import VisionTracker
 
 
@@ -67,7 +68,7 @@ def _safe_label(label: str) -> str:
     ⚠️ 调用方会用 ``"/".join(targets)`` 这类拼法产生**多目标**标签
     （如 ``battle_menu/season_menu``）。这个名字直接拼进文件名后，``/`` 在
     Windows 上会被 ``Path`` 当成**目录分隔符** ⇒ 落点变成**不存在的子目录**
-    ⇒ ``cv2.imwrite`` 失败 ⇒ 抛「诊断截图保存失败」。而它是在处理**另一个失败**
+    ⇒ 写图失败 ⇒ 抛「诊断截图保存失败」。而它是在处理**另一个失败**
     的过程中抛的 ⇒ **把真正的失败原因盖掉**（2026-10-03 远征 21:10:43 实测：
     日志里只剩「诊断截图保存失败」，看不出真正原因是「导航转场失败」）。
     """
@@ -371,8 +372,10 @@ class Runtime:
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:
         image = cv2.cvtColor(screen, cv2.COLOR_RGB2BGR)
-        if not cv2.imwrite(str(path), image):
-            raise RuntimeError(f"诊断截图保存失败：{path}")
+        try:
+            write_image(path, image)
+        except OSError:
+            raise RuntimeError(f"诊断截图保存失败：{path}") from None
 
     def _prune_diagnostics(self) -> None:
         if self.diagnostic_dir is None or self.diagnostic_limit < 1:

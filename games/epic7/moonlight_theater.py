@@ -62,6 +62,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleSupervisor,
     valid_game_frame,
 )
+from auto_game_unified.core.image_io import write_image
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
@@ -610,7 +611,7 @@ class MoonlightStateMachine:
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(path), cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
+            write_image(path, cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
         except (OSError, cv2.error) as error:
             runtime.log(f"模式=月光剧场 存样失败={kind} 原因={error}")
             return

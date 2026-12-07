@@ -221,6 +221,7 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
     KNIGHTS_ENTRY_REGION,
     KNIGHTS_ENTRY_THRESHOLD,
     REFERENCE_SIZE as WORLD_BOSS_REFERENCE_SIZE,
+    REGIONS as WORLD_BOSS_REGIONS,
     SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
@@ -734,6 +735,8 @@ class WorldBossTemplates:
     team_select_title: np.ndarray
     team_config_auto: np.ndarray
     level_reward_title: np.ndarray
+    level_reward_title_pc: np.ndarray
+    level_reward_confirm: np.ndarray
     result_title: np.ndarray
     # 战斗画面右上角的「跳过 」（点它衔接到结算页，也是战斗画面的识别锚点）。
     battle_skip: np.ndarray
@@ -768,6 +771,8 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
         team_select_title=load("team_select_title"),
         team_config_auto=load("team_config_auto"),
         level_reward_title=load("level_reward_title"),
+        level_reward_title_pc=load("level_reward_title_pc"),
+        level_reward_confirm=load("level_reward_confirm"),
         result_title=load("result_title"),
         battle_skip=load("battle_skip"),
         weekly_chest=load("weekly_chest_lit"),
@@ -786,6 +791,7 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
 
 # evidence 页面键 -> 状态机状态。判定顺序就是这个元组的顺序。
 _PAGE_STATES = (
+    ("world_boss.level_reward_confirm", WorldBossState.LEVEL_REWARD),
     ("world_boss.level_reward", WorldBossState.LEVEL_REWARD),
     ("world_boss.result", WorldBossState.RESULT),
     ("world_boss.team_select", WorldBossState.TEAM_SELECT),
@@ -812,6 +818,8 @@ class WorldBossStateMachine:
         "team_select_title": (0, 140, 520, 140),
         "team_config_auto": (100, 1000, 300, 110),
         "level_reward_title": (600, 120, 800, 160),
+        "level_reward_title_pc": WORLD_BOSS_REGIONS["level_reward_title_pc"],
+        "level_reward_confirm": WORLD_BOSS_REGIONS["level_reward_confirm"],
         "result_title": (1400, 50, 400, 110),
         "support_reward_popup": (700, 262, 520, 80),
         **STAMINA_REGIONS,
@@ -935,18 +943,25 @@ class WorldBossStateMachine:
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
+        if match is not None and name == "level_reward_confirm":
+            if not self._reward_button_is_lit(screen, match.center):
+                return None
         if match is None and name in SHARED_TEXT_ANCHORS:
             return confirm_text_template(
                 screen, template, self._REGIONS[name],
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
             )
         if match is None and name == "level_reward_title":
-            title = find_exact_text(screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE)
+            title = self._locate(screen, "level_reward_title_pc") or find_exact_text(
+                screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE
+            )
             if title is not None and self._level_reward_button_visible(screen):
                 return title
         return match
 
     def _level_reward_button_visible(self, screen: np.ndarray) -> bool:
+        if self._locate(screen, "level_reward_confirm") is not None:
+            return True
         sx = screen.shape[1] / self._REFERENCE_SIZE[0]
         sy = screen.shape[0] / self._REFERENCE_SIZE[1]
         click_x, click_y = CLICK_POINTS["open-all-chests"]
@@ -957,12 +972,17 @@ class WorldBossStateMachine:
             x, y = button.center
             if abs(x - click_x * sx) > 35 * sx or abs(y - click_y * sy) > 24 * sy:
                 continue
-            # OCR 仍可能读到淡入时的文字。等固定点击点上的白字亮起来。
-            dx, dy = max(1, round(32 * sx)), max(1, round(12 * sy))
-            glyph = screen[y - dy:y + dy, x - dx:x + dx]
-            if np.percentile(glyph.min(axis=2), 99) >= 130:
+            if self._reward_button_is_lit(screen, button.center):
                 return True
         return False
+
+    def _reward_button_is_lit(self, screen: np.ndarray, center: tuple[int, int]) -> bool:
+        # OCR 和归一化模板匹配都可能认出淡入时的字形。
+        x, y = center
+        dx = max(1, round(32 * screen.shape[1] / self._REFERENCE_SIZE[0]))
+        dy = max(1, round(12 * screen.shape[0] / self._REFERENCE_SIZE[1]))
+        glyph = screen[y - dy:y + dy, x - dx:x + dx]
+        return bool(np.percentile(glyph.min(axis=2), 99) >= 130)
 
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
@@ -1176,9 +1196,15 @@ class WorldBossStateMachine:
 
         if page is WorldBossState.LEVEL_REWARD:
             self.state = WorldBossState.LEVEL_REWARD
+            if self._locate(screen, "level_reward_confirm") is not None:
+                return self._action(
+                    "confirm-level-reward",
+                    source_page=state_label(WorldBossState.LEVEL_REWARD),
+                    target_pages=(state_label(WorldBossState.RESULT),),
+                    reason="开箱后奖励弹窗底部已显示「确认」",
+                )
             # 「全部开启」点完按钮原地换成「确认」，**不换页** ⇒ 不声明 target_pages
-            # （同页契约会永远验收通过）。此处实际由 Runner 的奖励弹窗流程接管
-            # 那两次点击，状态机只负责报出「现在是奖励弹窗」。
+            # （同页契约会永远验收通过）。确认按钮亮起后由上面的分支接手。
             return self._action(
                 "open-all-chests",
                 source_page=state_label(WorldBossState.LEVEL_REWARD),

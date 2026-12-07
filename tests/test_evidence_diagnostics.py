@@ -157,6 +157,31 @@ def test_write_evidence_diagnostic_saves_json_and_crops(tmp_path: Path):
     assert payload["conclusion"] == "来源仍在，目标未进入"
 
 
+def test_write_evidence_diagnostic_saves_under_non_ascii_directory(tmp_path: Path):
+    """中文目录下证据三件套必须真实落盘（与 core.runtime 同源事故，2026-12-02）。
+
+    生产侧 ``_write_rgb_png`` 曾直接 ``cv2.imwrite``：非 ASCII 路径下静默
+    返回 False ⇒ 抛「无法写入诊断图片」，证据包开不出来。
+    """
+    screen = np.zeros((40, 50, 3), dtype=np.uint8)
+    output = write_evidence_diagnostic(
+        tmp_path / "中文目录" / "diagnostic",
+        screen,
+        mode="竞技场",
+        action="challenge",
+        source="arena.list",
+        targets=("arena.selected",),
+        attempt=1,
+        evidence={},
+        conclusion="页面超时",
+        source_region=(0, 0, 20, 20),
+        target_region=(20, 20, 20, 20),
+    )
+
+    for name in ("screen.png", "source.png", "target.png"):
+        assert (output.parent / name).is_file()
+
+
 def test_check_evidence_rejects_unknown_mode(capsys):
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run(

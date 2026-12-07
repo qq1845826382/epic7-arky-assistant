@@ -18,6 +18,7 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import matcher
+from auto_game_unified.tests.fixture_images import track_template_reads
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 
@@ -200,15 +201,7 @@ def _run_replay(
     )
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
 
-    imread = cv2.imread
-
-    def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
-        if path.is_relative_to(TEMPLATES):
-            reads.append(path.relative_to(TEMPLATES))
-        return imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", track_read)
+    track_template_reads(monkeypatch, TEMPLATES, reads)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
